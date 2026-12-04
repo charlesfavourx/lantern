@@ -22,6 +22,7 @@ Optional installation: `python -m pip install .`. HTML, CSS, and JavaScript asse
 
 ## What you can operate
 
+- **Interface:** a light grey/lime operations desk, current-page search, keyboard-friendly controls, and a job-details drawer.
 - **Live overview:** ready and scheduled work, active jobs, completions, dead letters, and worker heartbeats.
 - **Job queue:** status filters, pagination, priority, delayed availability, attempt limits, and dedupe keys.
 - **Job inspector:** payload, result, error details, and a durable transition timeline.

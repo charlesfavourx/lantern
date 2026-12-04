@@ -33,3 +33,7 @@ Every connection explicitly selects WAL and FULL synchronous mode. The container
 ## Next work
 
 Bounded retention, cancellation semantics, PostgreSQL claims, an outbox integration, and versioned handler registration remain future work. The standard-library HTTP adapter is intended for local demos and controlled environments, not hostile public traffic.
+
+## Interface direction
+
+The operations desk uses grey surfaces, lime and black accents, a compact navigation rail, and a contextual job drawer. Its visual reference is HorizonX’s [NexusFlow Dashboard](https://horizonx.so/explore/nexusflow-dashboard). The layout is adapted to queue operations: real queue-state distribution, ready-job age, worker heartbeats, and attempt history. Search is explicitly scoped to the current page.

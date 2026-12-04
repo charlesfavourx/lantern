@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- Refresh the dashboard with grey surfaces, lime/black accents, and an operations sidebar.
+- Add current-page search, real queue-health indicators, and a job-details drawer.
+- Preserve inspector scroll and keyboard focus during polling; discard stale requests.
+
 ## 0.2.0
 
 - Add the operations dashboard, status filters, job inspector, and event timeline.
