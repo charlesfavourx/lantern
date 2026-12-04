@@ -30,6 +30,7 @@ class Queue:
         self.db = sqlite3.connect(path, timeout=10, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA synchronous=FULL")
         self.db.execute("PRAGMA busy_timeout=10000")
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS jobs (
@@ -40,11 +41,18 @@ class Queue:
           token TEXT, lease_until REAL, dedupe_key TEXT UNIQUE,
           last_error TEXT, result TEXT, created_at REAL NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS workers (
+          id TEXT PRIMARY KEY, state TEXT NOT NULL, job_id TEXT,
+          started_at REAL NOT NULL, last_seen REAL NOT NULL,
+          completed INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0
+        );
         CREATE INDEX IF NOT EXISTS ready_jobs ON jobs(status, available_at, priority);
         CREATE TABLE IF NOT EXISTS events (
           seq INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL,
           at REAL NOT NULL, action TEXT NOT NULL, detail TEXT
         );
+        CREATE INDEX IF NOT EXISTS recent_events ON events(action,at);
+        CREATE INDEX IF NOT EXISTS job_history ON events(job_id,seq);
         """)
 
     def close(self):
@@ -71,10 +79,14 @@ class Queue:
     ):
         if not kind or not isinstance(kind, str):
             raise ValueError("kind must be a nonempty string")
-        if not isinstance(max_attempts, int) or max_attempts < 1:
+        if type(max_attempts) is not int or max_attempts < 1:
             raise ValueError("max_attempts must be a positive integer")
         if not math.isfinite(delay) or delay < 0:
             raise ValueError("delay must be finite and nonnegative")
+        if type(priority) is not int:
+            raise ValueError("priority must be an integer")
+        if dedupe_key is not None and not isinstance(dedupe_key, str):
+            raise ValueError("dedupe_key must be a string")
         encoded = json.dumps(payload, allow_nan=False)
         with self._transaction():
             if dedupe_key is not None:
@@ -222,3 +234,107 @@ class Queue:
                 "SELECT * FROM events WHERE job_id=? ORDER BY seq", (job_id,)
             )
         ]
+
+    @contextlib.contextmanager
+    def _snapshot(self):
+        self.db.execute("BEGIN")
+        try:
+            yield
+        finally:
+            self.db.execute("ROLLBACK")
+
+    def list_jobs(self, *, status=None, limit=25, offset=0):
+        with self._snapshot():
+            return self._list_jobs(status=status, limit=limit, offset=offset)
+
+    def _list_jobs(self, *, status=None, limit=25, offset=0):
+        if status not in (None, "pending", "running", "done", "dead"):
+            raise ValueError("unknown status")
+        if (
+            type(limit) is not int
+            or not 1 <= limit <= 100
+            or type(offset) is not int
+            or offset < 0
+        ):
+            raise ValueError("invalid pagination")
+        where, args = (" WHERE status=?", [status]) if status else ("", [])
+        total = self.db.execute("SELECT count(*) FROM jobs" + where, args).fetchone()[0]
+        rows = self.db.execute(
+            """SELECT id,kind,status,priority,available_at,attempts,max_attempts,
+            lease_until,last_error,created_at FROM jobs"""
+            + where
+            + " ORDER BY created_at DESC,id LIMIT ? OFFSET ?",
+            args + [limit, offset],
+        )
+        return {
+            "items": [dict(row) for row in rows],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
+
+    def replay(self, job_id):
+        """Reset a dead job's attempt budget; retain its ID, dedupe key and history."""
+        with self._transaction():
+            row = self.db.execute(
+                "SELECT status FROM jobs WHERE id=?", (job_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(job_id)
+            if row["status"] != "dead":
+                raise ValueError("only dead jobs can be replayed")
+            self.db.execute(
+                "UPDATE jobs SET status='pending',attempts=0,available_at=?,last_error=NULL,result=NULL,token=NULL,lease_until=NULL WHERE id=?",
+                (self.clock(), job_id),
+            )
+            self._event(job_id, "replayed", "operator reset attempt budget")
+
+    def worker_status(
+        self, worker_id, *, state="idle", job_id=None, completed=0, failed=0
+    ):
+        now = self.clock()
+        self.db.execute(
+            """INSERT INTO workers(id,state,job_id,started_at,last_seen,completed,failed)
+            VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state,
+            job_id=excluded.job_id,last_seen=excluded.last_seen,
+            completed=workers.completed+excluded.completed,failed=workers.failed+excluded.failed""",
+            (worker_id, state, job_id, now, now, completed, failed),
+        )
+
+    def overview(self):
+        with self._snapshot():
+            return self._overview()
+
+    def _overview(self):
+        now = self.clock()
+        counts = {name: 0 for name in ("pending", "running", "done", "dead")}
+        counts.update(self.stats())
+        ready = self.db.execute(
+            "SELECT count(*),min(available_at) FROM jobs WHERE status='pending' AND available_at<=?",
+            (now,),
+        ).fetchone()
+        recent = self.db.execute(
+            "SELECT count(*) FROM events WHERE action='completed' AND at>=?",
+            (now - 60,),
+        ).fetchone()[0]
+        workers = [
+            dict(r)
+            for r in self.db.execute(
+                "SELECT * FROM workers ORDER BY last_seen DESC LIMIT 20"
+            )
+        ]
+        for worker in workers:
+            worker["online"] = (
+                worker["state"] != "stopped" and now - worker["last_seen"] < 15
+            )
+        return {
+            "counts": counts,
+            "ready": ready[0],
+            "scheduled": counts["pending"] - ready[0],
+            "oldest_ready_seconds": (
+                max(0, now - ready[1]) if ready[1] is not None else 0
+            ),
+            "completed_last_minute": recent,
+            "workers": workers,
+            "server_time": now,
+        }

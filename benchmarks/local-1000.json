@@ -1,0 +1,30 @@
+{
+  "jobs": 1000,
+  "workers": 4,
+  "completed": 1000,
+  "worker_counts": [
+    265,
+    248,
+    247,
+    240
+  ],
+  "enqueue_seconds": 0.1331,
+  "processing_seconds": 0.7469,
+  "processed_per_second": 1338.88,
+  "end_to_end_latency_ms": {
+    "p50": 545.09,
+    "p95": 715.85
+  },
+  "environment": {
+    "python": "3.9.6",
+    "os": "Darwin 25.3.0",
+    "architecture": "arm64",
+    "logical_cpus": 8,
+    "sqlite": "3.51.0"
+  },
+  "sqlite_settings": {
+    "journal_mode": "wal",
+    "synchronous": 2
+  },
+  "methodology": "enqueue all jobs, then drain with separate processes; processing time includes process startup; no external side effects"
+}

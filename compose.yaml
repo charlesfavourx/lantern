@@ -1,0 +1,20 @@
+services:
+  dashboard:
+    build: .
+    environment:
+      LANTERN_TOKEN: ${LANTERN_TOKEN:?Set a random LANTERN_TOKEN of at least 24 characters}
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - lantern-data:/data
+    restart: unless-stopped
+  worker:
+    build: .
+    command: ["python", "-m", "lantern.worker", "--db", "/data/lantern.db"]
+    healthcheck:
+      disable: true
+    volumes:
+      - lantern-data:/data
+    restart: unless-stopped
+volumes:
+  lantern-data:

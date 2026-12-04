@@ -15,3 +15,16 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover -s tests -v
       - run: python -m pip install .
+  container:
+    runs-on: ubuntu-24.04
+    env:
+      LANTERN_TOKEN: ci-only-lantern-test-token-32-characters
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t lantern:test .
+      - run: docker run -d --name lantern-smoke -e LANTERN_TOKEN -p 127.0.0.1:8080:8080 lantern:test python -m lantern.server --db /data/lantern.db --host 0.0.0.0 --workers 1
+      - run: python3 scripts/docker_smoke.py --checkpoint /tmp/lantern-smoke-id
+      - run: docker restart lantern-smoke
+      - run: python3 scripts/docker_smoke.py --checkpoint /tmp/lantern-smoke-id --verify-restart
+      - if: failure()
+        run: docker logs lantern-smoke

@@ -16,6 +16,20 @@ An attempt is consumed at claim time. A worker that dies on every attempt theref
 
 A worker may deliver an email and crash before persisting completion. Retrying could send it twice. Queue fencing alone cannot solve this. Pass the job ID as an idempotency key to an external system that supports it, or use a domain outbox/inbox protocol.
 
+## Operations surface
+
+The dashboard reads JSON endpoints, polls every 2.5 seconds, and renders escaped job data. API reads use per-request connections; queue counts and pagination use SQLite read snapshots. The workers table is an observational registry, not an ownership authority. Only live job lease tokens authorize completion.
+
+The worker renews leases on a separate connection and thread. A heartbeat failure abandons completion authority. Custom external handlers must still make side effects idempotent; stopping or losing a lease cannot undo already performed effects.
+
+## Replay semantics
+
+Replay is an operator action permitted only for dead jobs. It preserves the job ID, dedupe key, and prior history, resets attempts, and schedules immediately. This is deliberately distinct from submitting different logical work with a new dedupe key.
+
+## Durability and deployment
+
+Every connection explicitly selects WAL and FULL synchronous mode. The containers share one local persistent volume on one host. A multi-host deployment would need a different storage/coordination backend rather than placing this SQLite file on a network mount.
+
 ## Next work
 
-Bounded event retention, dead-letter replay with a new dedupe key, operational metrics, cancellation semantics, and a supervised worker loop would extend the current core. Those features are not implemented yet.
+Bounded retention, cancellation semantics, PostgreSQL claims, an outbox integration, and versioned handler registration remain future work. The standard-library HTTP adapter is intended for local demos and controlled environments, not hostile public traffic.
